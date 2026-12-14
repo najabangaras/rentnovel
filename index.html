@@ -304,29 +304,29 @@
             <h3 class="text-lg font-bold text-gray-800">💳 แจ้งขอเติมแต้ม / ชำระเงิน</h3>
             <p class="text-sm text-gray-500">กรุณาโอนเงินผ่านบัญชีร้าน จากนั้นกรอกข้อมูลการโอนเพื่อให้แอดมินตรวจสอบและเติมแต้มให้ครับ</p>
             <div class="bg-indigo-50 p-3 rounded-lg text-xs text-indigo-800 space-y-1">
-                <p class="font-semibold">📌 แจ้งใบเสร็จสำหรับการแลกแต้ม:</p>
-                <p>เลขที่ใบเสร็จ</p>
-                <p>ราคารวมสินค้าในบิล</p>
-                <p>ชื่อบัญชี: ร้านหนังสือกะข้าวแฝ่</p>
+                <p class="font-semibold">📌 บัญชีสำหรับโอนเงิน:</p>
+                <p>ธนาคาร: กสิกรไทย (KBANK)</p>
+                <p>เลขที่บัญชี: 123-4-56789-0</p>
+                <p>ชื่อบัญชี: ร้าน RentNovel</p>
             </div>
             <div class="space-y-3">
                 <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">จำนวนเงินในใบเสร็จ</label>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">จำนวนเงินที่โอน (บาท)</label>
                     <input type="number" id="topup-amount-input" placeholder="เช่น 100" class="w-full px-3 py-2 border rounded-lg text-sm outline-none">
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-gray-700 mb-1">หมายเหตุ / เลขที่อ้างอิงสลิป</label>
-                    <input type="text" id="topup-note-input" placeholder="เช่น บิลลงวันที่ หรือ เลขที่ใบเสร็จ." class="w-full px-3 py-2 border rounded-lg text-sm outline-none">
+                    <input type="text" id="topup-note-input" placeholder="เช่น โอนเวลา 12:30 น." class="w-full px-3 py-2 border rounded-lg text-sm outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs font-medium text-gray-700 mb-1">แนบรูปสลิปการจ่ายเงินหรือรูปบิล</label>
+                    <label class="block text-xs font-medium text-gray-700 mb-1">แนบรูปสลิปการโอน</label>
                     <input type="file" id="topup-slip-input" accept="image/*" onchange="previewSlip(this)" class="w-full text-sm">
                     <img id="topup-slip-preview" class="hidden mt-2 max-h-48 rounded-lg border mx-auto" alt="ตัวอย่างสลิป">
                 </div>
             </div>
             <div class="flex justify-end space-x-2 pt-2">
                 <button onclick="closeTopupModal()" class="bg-gray-300 hover:bg-gray-400 text-gray-700 px-4 py-2 rounded-lg text-sm font-semibold transition">ยกเลิก</button>
-                <button id="topup-submit-btn" onclick="submitTopupRequest()" class="disabled:opacity-50 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-semibold transition">ยืนยันการแจ้งขอเติมแต้ม</button>
+                <button id="topup-submit-btn" onclick="submitTopupRequest()" class="disabled:opacity-50 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-semibold transition">ยืนยันการแจ้งโอน</button>
             </div>
         </div>
     </div>
@@ -394,6 +394,11 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
         let currentUserIdDoc = null;
         let userNumericId = "";
         let userPoints = 0;
+        let userFreeRead = false;   // สิทธิ์อ่านฟรีทุกเล่ม (แอดมินติ๊กให้ที่หน้า admin)
+        let previewMap = {};        // { folder: { key } } กุญแจไฟล์ทดลองอ่าน
+        let readerMode = 'rent';    // 'rent' | 'preview' | 'free'
+        let readerBookId = null;
+        let userRentInfo = {};   // { folderName: { start, paid } } เวลาเริ่ม/แต้มที่จ่ายของการเช่าแต่ละครั้ง
         let userPurchasedBooks = {};
         let userProgress = {};
         let cancelReqIds = new Set();   // รหัสหนังสือที่ส่งคำขอยกเลิกคิวไว้แล้ว
@@ -430,7 +435,7 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
             document.getElementById('bi-author').innerText = b.author ? '✍ ' + b.author : '';
             document.getElementById('bi-cat').innerText = [b.novelType, b.category].filter(Boolean).map(t => '🏷 ' + t).join('  ');
             document.getElementById('bi-syn').innerText = b.synopsis || 'ยังไม่มีคำโปรย';
-            document.getElementById('bi-price').innerText = b.points + ' แต้ม / 3 วัน';
+            document.getElementById('bi-price').innerText = b.points + ' แต้ม / ' + MIN_RENT_DAYS + ' วัน (เช่านานขึ้นคิดตามสัดส่วน)';
             document.getElementById('bi-action').innerHTML = shopActionHtml(b, true);
             document.getElementById('book-info-modal').style.display = 'flex';
         }
@@ -600,6 +605,8 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                 userNumericId = data.userId || "";
                 userPoints = Number(data.points) || 0;
                 userPurchasedBooks = data.purchasedBooks && typeof data.purchasedBooks === 'object' ? data.purchasedBooks : {};
+                userFreeRead = data.freeRead === true;
+                userRentInfo = data.rentInfo && typeof data.rentInfo === 'object' ? data.rentInfo : {};
                 userProgress = data.progress && typeof data.progress === 'object' ? data.progress : {};
                 try {
                     const cr = await getDocs(query(collection(db, "cancel_requests"), where("uid", "==", u.uid)));
@@ -658,7 +665,7 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
             const file = document.getElementById('topup-slip-input').files[0];
 
             if (!amount || isNaN(amount) || amount <= 0) { alert('กรุณากรอกจำนวนเงินให้ถูกต้อง'); return; }
-            if (!file) { alert('กรุณาแนบรูปใบเสร็จ'); return; }
+            if (!file) { alert('กรุณาแนบรูปสลิปการโอน'); return; }
 
             const btn = document.getElementById('topup-submit-btn');
             btn.disabled = true;
@@ -788,11 +795,11 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
             let seen = {}; try { seen = JSON.parse(localStorage.getItem(seenKey) || '{}'); } catch (e) {}
             let next = Infinity;
             for (const [k, v] of Object.entries(userPurchasedBooks)) {
-                const exp = Number(v) || 0, st = exp - RENT, id = k + '_' + exp;
+                const exp = Number(v) || 0, st = rentStartOf(k), id = k + '_' + exp;
                 if (st > now) next = Math.min(next, st);
                 else if (exp > now && !seen[id]) {
                     seen[id] = 1;
-                    if (exp - now < RENT - 60000) showNote(`📖 ถึงคิวอ่านแล้ว: ${titleFor(k)}`);
+                    if (exp - now < (exp - st) - 60000) showNote(`📖 ถึงคิวอ่านแล้ว: ${titleFor(k)}`);
                 }
             }
             localStorage.setItem(seenKey, JSON.stringify(seen));
@@ -830,8 +837,7 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
 
             bookKeys.forEach((bookName) => {
                 const expireTime = Number(userPurchasedBooks[bookName]) || 0;
-                const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
-                const startTime = expireTime - threeDaysMs;
+                const startTime = rentStartOf(bookName);
                 const now = Date.now();
                 
                 const cleanBookName = bookName.trim();
@@ -891,6 +897,8 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                 queueMap = {};
                 const qSnap = await getDocs(collection(db, "bookQueues"));
                 qSnap.forEach(d => { queueMap[d.id] = Number(d.data().lastExpire) || 0; });
+                previewMap = {};
+                try { (await getDocs(collection(db, "previewKeys"))).forEach(d => { if (d.data().key) previewMap[d.id] = { key: d.data().key }; }); } catch (e) { /* ยังไม่ได้เผยแพร่ rules ใหม่ → ไม่แสดงปุ่มทดลองอ่าน */ }
 
                 querySnapshot.forEach((docSnap) => {
                     const data = docSnap.data();
@@ -934,6 +942,9 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                 const isAlreadyInMyShelf = myExpire > Date.now();
 
                 let actionButton = '';
+                if (userFreeRead) {
+                    return `<button onclick="openReader('${escHtml(book.name).replace(/'/g, '&#39;')}', 'free')" class="mt-1 bg-emerald-600 hover:bg-emerald-700 text-white ${big ? 'px-5 py-2 text-sm' : 'px-3 py-1 text-[10px]'} rounded-[4px] font-semibold transition shadow">📖 อ่านฟรี (สิทธิ์แอดมิน)</button>`;
+                }
                 if (isAlreadyInMyShelf) {
                     actionButton = `<span class="text-[10px] bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded font-semibold mt-1">อยู่ในชั้น/คิวของคุณแล้ว</span>`;
                 } else if (hasActiveOrQueuedRenter) {
@@ -943,12 +954,15 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                         <div class="mt-1 text-center flex flex-col items-center">
                             <span class="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-medium">มีคิวจองอยู่</span>
                             <span class="text-[9px] text-gray-500 mt-0.5">ได้คิวอ่านในอีก: ${remStr}</span>
-                            <button onclick="buyBookWithPoints('${book.id}', ${book.points}, ${latestExpireTime})" class="mt-1 bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded-[4px] text-[10px] font-semibold transition shadow">จองคิวเช่าต่อ (${book.points} แต้ม)</button>
+                            ${rentBoxHtml(book, 'จองคิวเช่าต่อ', 'amber', latestExpireTime)}
                         </div>
                     `;
                 } else {
-                    actionButton = `<button onclick="buyBookWithPoints('${book.id}', ${book.points}, null)" class="mt-1 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded-[4px] text-[10px] font-semibold transition shadow">เช่า 3 วัน (${book.points} แต้ม)</button>`;
+                    actionButton = rentBoxHtml(book, 'เช่า', 'emerald', null);
                 }
+            if (!isAlreadyInMyShelf && previewMap[book.name.trim()]) {
+                actionButton += `<button onclick="openPreview('${book.id}')" class="mt-1 bg-sky-100 hover:bg-sky-200 text-sky-700 px-3 py-1 rounded-[4px] text-[10px] font-semibold transition">👀 ทดลองอ่านฟรี</button>`;
+            }
             if (big) actionButton = actionButton.replace(/text-\[10px\]/g, 'text-sm').replace(/text-\[9px\]/g, 'text-xs').replace(/px-3 py-1 /g, 'px-5 py-2 ').replace(/px-2\.5 py-1 /g, 'px-4 py-2 ').replace(/mt-1 /g, 'mt-2 ');
             return actionButton;
         }
@@ -983,7 +997,7 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                     <div class="flex flex-col items-center group">
                         <div class="w-28 h-40 rounded shadow-md overflow-hidden relative bg-gray-100 border border-gray-200 cursor-pointer" onclick="openBookInfo('${book.id}')">
                             <img src="${coverPath}" alt="${escHtml(book.title)}" class="w-full h-full object-cover" onerror="this.onerror=null; this.src=NO_COVER;">
-                            <div class="absolute top-1 right-1 bg-black bg-opacity-60 text-white text-[9px] px-1.5 py-0.5 rounded">${book.points} แต้ม</div>
+                            <div class="absolute top-1 right-1 bg-black bg-opacity-60 text-white text-[9px] px-1.5 py-0.5 rounded">${book.points} แต้ม/${MIN_RENT_DAYS} วัน</div>
                             <button onclick="event.stopPropagation();toggleFav('${book.id}')" title="รายการโปรด" class="absolute top-1 left-1 text-base leading-none drop-shadow">${favs.includes(book.id) ? '❤️' : '🤍'}</button>
                         </div>
                         <p class="text-xs font-semibold text-gray-800 mt-2 text-center line-clamp-1 w-full" title="${escHtml(book.title)}">${escHtml(book.title)}</p>
@@ -1011,12 +1025,37 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
 
         // จำกัดจำนวนหนังสือที่เช่า/จองพร้อมกัน (นับเล่มที่ยังไม่หมดอายุ: กำลังอ่าน + รอคิว)
         const MAX_ACTIVE_BOOKS = 5;
+        const MIN_RENT_DAYS = 3, MAX_RENT_DAYS = 14;   // ช่วงวันที่เลือกเช่าได้ (ปรับได้ที่นี่)
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        const rentStartOf = key => { const exp = Number(userPurchasedBooks[key]) || 0; return Number((userRentInfo[key] || {}).start) || (exp - 3 * DAY_MS); };
+
+        // ===== วันเช่า: ขั้นต่ำ 3 วันตามราคาของเล่ม เช่านานขึ้นคิดตามสัดส่วน (เช่น 30 แต้ม/3 วัน → 5 วัน = 50 แต้ม) =====
+        const rentDaysChoice = {};   // bookId -> จำนวนวันที่เลือกไว้
+        const daysOf = id => Math.min(MAX_RENT_DAYS, Math.max(MIN_RENT_DAYS, parseInt(rentDaysChoice[id], 10) || MIN_RENT_DAYS));
+        const rentPrice = (book, days) => Math.round((Number(book.points) || 0) * days / MIN_RENT_DAYS);
+        window.changeRentDays = function(sel) {
+            const box = sel.closest('.rent-box'), id = box.dataset.book, book = allShopBooks.find(b => b.id === id);
+            rentDaysChoice[id] = Number(sel.value);
+            document.querySelectorAll('.rent-box[data-book="' + id + '"]').forEach(bx => {
+                const s2 = bx.querySelector('select'); if (s2 && s2 !== sel) s2.value = sel.value;
+                const lb = bx.querySelector('.rent-label'); if (lb && book) lb.textContent = `${lb.dataset.pre} ${daysOf(id)} วัน (${rentPrice(book, daysOf(id))} แต้ม)`;
+            });
+        };
+        function rentBoxHtml(book, pre, color, latest) {
+            const d = daysOf(book.id);
+            let opts = '';
+            for (let i = MIN_RENT_DAYS; i <= MAX_RENT_DAYS; i++) opts += `<option value="${i}" ${i === d ? 'selected' : ''}>${i} วัน</option>`;
+            return `<div class="rent-box mt-1 flex flex-col items-center gap-1" data-book="${book.id}">
+                <select onchange="changeRentDays(this)" title="เลือกจำนวนวันเช่า" class="text-[10px] border border-gray-300 rounded px-1 py-0.5 bg-white text-gray-700">${opts}</select>
+                <button onclick="buyBookWithPoints('${book.id}', 0, ${latest})" class="bg-${color}-600 hover:bg-${color}-700 text-white px-3 py-1 rounded-[4px] text-[10px] font-semibold transition shadow"><span class="rent-label" data-pre="${pre}">${pre} ${d} วัน (${rentPrice(book, d)} แต้ม)</span></button></div>`;
+        }
         const countActiveBooks = pb => Object.values(pb || {}).filter(v => Number(v) > Date.now()).length;
 
         window.buyBookWithPoints = async function(bookId, _price, currentLatestExpire) {
             const book = allShopBooks.find(b => b.id === bookId);
             if (!book) return;
-            const bookName = book.name, bookPoints = book.points;
+            const bookName = book.name;
+            const days = daysOf(bookId), bookPoints = rentPrice(book, days), durMs = days * DAY_MS;
             if (countActiveBooks(userPurchasedBooks) >= MAX_ACTIVE_BOOKS) {
                 alert(`เช่า/จองได้พร้อมกันไม่เกิน ${MAX_ACTIVE_BOOKS} เล่ม (ตอนนี้ครบแล้ว)\nรออ่านเล่มเดิมหมดเวลาก่อน แล้วจึงเช่าเล่มใหม่ได้`);
                 return;
@@ -1025,13 +1064,12 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                 alert(`คะแนนของคุณไม่เพียงพอ! ต้องการ ${bookPoints} แต้ม แต่คุณมี ${userPoints} แต้ม`);
                 return;
             }
-            let confirmMsg = `คุณต้องการใช้ ${bookPoints} แต้ม เพื่อเช่าหนังสือ "${book.title}" ใช่หรือไม่?`;
+            let confirmMsg = `คุณต้องการใช้ ${bookPoints} แต้ม เพื่อเช่าหนังสือ "${book.title}" เป็นเวลา ${days} วัน ใช่หรือไม่?`;
             if (currentLatestExpire && currentLatestExpire > Date.now()) {
-                confirmMsg = `หนังสือเรื่องนี้มีคิวเช่าอยู่ ระบบจะจองคิวต่อท้ายคิวล่าสุด และปลดล็อกให้อัตโนมัติเมื่อถึงคิว (ได้สิทธิ์อ่าน 3 วันเต็ม) ยืนยันการใช้ ${bookPoints} แต้มหรือไม่?`;
+                confirmMsg = `หนังสือเรื่องนี้มีคิวเช่าอยู่ ระบบจะจองคิวต่อท้ายคิวล่าสุด และปลดล็อกให้อัตโนมัติเมื่อถึงคิว (ได้สิทธิ์อ่าน ${days} วันเต็ม) ยืนยันการใช้ ${bookPoints} แต้มหรือไม่?`;
             }
             if (!confirm(confirmMsg)) return;
             try {
-                const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
                 const userRef = doc(db, "users", currentUserIdDoc);
                 const qRef = doc(db, "bookQueues", bookId);
                 await runTransaction(db, async (tx) => {
@@ -1045,15 +1083,16 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                     if (countActiveBooks(pb) >= MAX_ACTIVE_BOOKS) throw new Error(`เช่า/จองได้พร้อมกันไม่เกิน ${MAX_ACTIVE_BOOKS} เล่ม`);
                     const latest = qs.exists() ? Number(qs.data().lastExpire) || 0 : 0;
                     const base = Math.max(Date.now(), latest);
-                    pb[bookName] = base + threeDaysMs;
-                    tx.update(userRef, { points: pts - bookPoints, purchasedBooks: pb });
-                    tx.set(qRef, { lastExpire: base + threeDaysMs });
+                    pb[bookName] = base + durMs;
+                    const info = { ...(d.rentInfo || {}), [bookName]: { start: base, paid: bookPoints } };
+                    tx.update(userRef, { points: pts - bookPoints, purchasedBooks: pb, rentInfo: info });
+                    tx.set(qRef, { lastExpire: base + durMs });
                     // บันทึกประวัติการเช่า (แอดมินดูได้ในหน้า "ประวัติการเช่า")
                     tx.set(doc(collection(db, "rentLogs")), {
                         type: 'rent', uid: currentUserIdDoc, userCode: String(d.userId || ''),
                         userName: String(d.username || d.email || ''),
                         bookId: bookId, bookKey: bookName, bookTitle: String(book.title || bookName),
-                        points: bookPoints, startAt: base, expireAt: base + threeDaysMs,
+                        points: bookPoints, days: days, startAt: base, expireAt: base + durMs,
                         queued: base > Date.now() + 1000, createdAt: serverTimestamp()
                     });
                 });
@@ -1085,16 +1124,25 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
             return new Uint8Array(out);
         }
 
-        window.openReader = async function(bookName) {
-            const expireTime = Number(userPurchasedBooks[bookName]) || 0;
-            const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
-            const startTime = expireTime - threeDaysMs;
+        window.openPreview = function(bookId) {
+            const b = allShopBooks.find(x => x.id === bookId);
+            if (!b || !previewMap[b.name.trim()]) { alert('หนังสือเล่มนี้ยังไม่มีไฟล์ทดลองอ่าน'); return; }
+            readerBookId = bookId;
+            closeBookInfo();
+            return window.openReader(b.name, 'preview');
+        }
 
-            if (Date.now() < startTime) {
+        window.openReader = async function(bookName, mode) {
+            readerMode = mode || 'rent';
+            const expireTime = Number(userPurchasedBooks[bookName]) || 0;
+            const startTime = rentStartOf(bookName);
+            if (readerMode === 'free' && !userFreeRead) { alert('บัญชีนี้ไม่มีสิทธิ์อ่านฟรี'); readerMode = 'rent'; return; }
+
+            if (readerMode === 'rent' && Date.now() < startTime) {
                 alert('ยังไม่ถึงคิวอ่านของคุณ กรุณารอจนกว่าจะถึงเวลาเปิดให้อ่านครับ');
                 return;
             }
-            if (Date.now() > expireTime) {
+            if (readerMode === 'rent' && Date.now() > expireTime) {
                 alert('สิทธิ์การอ่านหนังสือเล่มนี้หมดอายุแล้วครับ');
                 return;
             }
@@ -1107,7 +1155,7 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
             lastSavedPage = 0;
             document.getElementById('main-member-view').style.display = 'none';
             document.getElementById('reader-view').style.display = 'flex';
-            document.getElementById('reader-book-title').innerText = titleFor(bookName);
+            document.getElementById('reader-book-title').innerText = titleFor(bookName) + (readerMode === 'preview' ? ' (ทดลองอ่าน)' : readerMode === 'free' ? ' (อ่านฟรี)' : '');
             document.getElementById('page-indicator').innerText = 'กำลังโหลดไฟล์ PDF...';
 
             const cleanBookName = bookName.trim();
@@ -1117,11 +1165,14 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                 await pdfBaseReady;
                 pdfDoc = null;
                 // 1) ขอกุญแจ (Firestore rules ให้เฉพาะคนที่อยู่ในช่วงสิทธิ์อ่านจริง)
-                const keyB64 = await fetchBookKey(cleanBookName);
+                const keyB64 = readerMode === 'preview'
+                    ? ((previewMap[cleanBookName] || {}).key || null)
+                    : await fetchBookKey(cleanBookName);
+                if (readerMode === 'preview' && !keyB64) throw new Error('ไม่พบกุญแจไฟล์ทดลองอ่าน');
                 if (keyB64) {
                     // 2) โหลดไฟล์ที่เข้ารหัส แล้วถอดรหัสในเครื่อง
                     document.getElementById('page-indicator').innerText = 'กำลังดาวน์โหลดหนังสือ...';
-                    const resp = await fetch(`${PDF_BASE}${enc}/book.enc`);
+                    const resp = await fetch(`${PDF_BASE}${enc}/${readerMode === 'preview' ? 'preview' : 'book'}.enc`);
                     if (!resp.ok) throw new Error('ดาวน์โหลดไฟล์ไม่สำเร็จ (HTTP ' + resp.status + ') ลองใหม่ภายหลัง หรือแจ้งแอดมิน');
                     const buf = await resp.arrayBuffer();
                     document.getElementById('page-indicator').innerText = 'กำลังถอดรหัส...';
@@ -1139,7 +1190,7 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                 }
                 totalPages = pdfDoc.numPages;
 
-                let savedPage = userProgress[bookName] ? parseInt(userProgress[bookName]) : 1;
+                let savedPage = (readerMode !== 'preview' && userProgress[bookName]) ? parseInt(userProgress[bookName]) : 1;
                 if (isNaN(savedPage) || savedPage < 1) savedPage = 1;
                 if (savedPage > totalPages) savedPage = totalPages;
 
@@ -1153,7 +1204,7 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
         }
 
         // ลายน้ำ: วาดลงพิกเซลของ canvas โดยตรง (ลบด้วย DevTools ไม่ได้) ระบุตัวผู้เช่าและเวลาที่เปิดอ่าน
-        const bmKey = () => 'bm_' + currentUserIdDoc + '_' + currentBookFolder;
+        const bmKey = () => 'bm_' + currentUserIdDoc + '_' + currentBookFolder + (readerMode === 'preview' ? '_pv' : '');
         function getBms() { try { return JSON.parse(localStorage.getItem(bmKey()) || '[]'); } catch (e) { return []; } }
         function renderBookmarkUI() {
             const bms = getBms().sort((a, b) => a - b), sel = document.getElementById('bm-select');
@@ -1217,12 +1268,12 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
                 renderTask = page.render({ canvasContext: ctx, viewport: viewport });
                 renderTask.promise.then(function() {
                     drawWatermark(canvas);
-                    document.getElementById('page-indicator').innerText = `หน้า ${currentPage} / ${totalPages}`;
+                    document.getElementById('page-indicator').innerText = `หน้า ${currentPage} / ${totalPages}` + (readerMode === 'preview' ? ' · ทดลองอ่าน' : '');
                     document.getElementById('fs-chip').innerText = `${currentPage} / ${totalPages}`;
                     document.getElementById('jump-input').value = currentPage;
                     document.getElementById('jump-input').max = totalPages;
                     document.getElementById('prev-btn').disabled = currentPage <= 1;
-                    document.getElementById('next-btn').disabled = currentPage >= totalPages;
+                    document.getElementById('next-btn').disabled = currentPage >= totalPages && readerMode !== 'preview';
                     updateZoomPercentText();
                     restoreScrollX();
                     if (pinchAnchor) {   // หลังบีบนิ้วซูม: คงจุดที่นิ้วอยู่ให้อยู่ตำแหน่งเดิมบนจอ
@@ -1270,13 +1321,14 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
 
         window.backToMainView = function() {
             if (isFS()) exitFS();
+            readerMode = 'rent';
             document.getElementById('reader-view').style.display = 'none';
             document.getElementById('main-member-view').style.display = 'block';
             loadUserData();
         }
 
         async function saveUserProgress() {
-            if (!currentUserIdDoc || !currentBookFolder) return;
+            if (!currentUserIdDoc || !currentBookFolder || readerMode === 'preview') return;
             try {
                 userProgress[currentBookFolder] = currentPage;
                 const userRef = doc(db, "users", currentUserIdDoc);
@@ -1287,6 +1339,15 @@ const pdfBaseReady = fetch('config.json?_=' + Date.now(), { cache: 'no-store' })
         }
 
         window.nextPage = function() {
+            if (readerMode === 'preview' && currentPage >= totalPages) {
+                // จบช่วงทดลองอ่าน → ชวนเช่าเล่มเต็ม
+                if (confirm(`จบช่วงทดลองอ่าน (${totalPages} หน้าแรก) แล้วครับ\nต้องการเช่าเล่มนี้เพื่ออ่านต่อไหม?`)) {
+                    const id = readerBookId;
+                    backToMainView();
+                    if (id) setTimeout(() => openBookInfo(id), 300);
+                }
+                return;
+            }
             if (currentPage < totalPages) {
                 currentPage++;
                 renderPDFPage(currentPage);
